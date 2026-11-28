@@ -38,13 +38,16 @@ Settings save automatically to `%APPDATA%\LK67 Studio\config.json` (debounced, a
   screen-follow (GDI) modes. Effects preview in the app even in dry-run.
 - **Key tester** — press counters, hold times, heatmap and a per-key log, fed by the hook and the
   app's own input.
+- **Updates** — checks the latest GitHub release on launch (and on demand in Settings), downloads
+  the Windows executable, verifies its SHA-256 digest, then replaces the running app and relaunches.
 
 ## Architecture
 
 ```
 src/
-├── main.rs                 eframe entry point
+├── main.rs                 eframe entry point and diagnostic modes
 ├── app.rs                  shell: tick loop, events, save, hotkeys
+├── update.rs               GitHub release check, verified download, in-place update
 ├── model/                  keycodes, layout, actions, macros, lighting, pictures, profiles, store
 ├── driver/
 │   ├── mod.rs              KeyboardDriver trait, device matching, dry-run
@@ -107,13 +110,27 @@ collection automatically. Dry-run builds the same packets without sending them.
   reduced to its first frame.
 - Software remapping, macros and reactive effects need the app running.
 - Screen follow captures the primary monitor with GDI; music needs a render device or microphone.
+- **OTA updates replace the executable in place.** The app must live in a writable folder, so a copy
+  under `Program Files` cannot update itself; move the portable exe to a user-writable folder first.
+  Install errors are written to `update.log` beside the config file.
 
 ## Troubleshooting
 
 - `HID write failed ... 0x00000005` (access denied) or `0x00000001` — the app could not open the
   writable control collection. Reconnect the keyboard and try **Driver → Rescan / reconnect**.
 - `lk67-studio.exe --probe` prints the collection and interface the app opens.
+- `lk67-studio.exe --check-updates` prints the current version, latest release and update asset
+  without opening the UI (use a console build to see the output).
+- If an update downloads but the restart does not install it, check
+  `%APPDATA%\LK67 Studio\update.log` and confirm the app folder is writable.
 - No device found — rescan and confirm the cable and VID/PID (`0x3151:0x4015`).
+
+## Releases
+
+The updater reads the latest non-prerelease GitHub release and expects a `v<version>` tag plus an
+asset named `lk67-studio-v<version>-windows-x64.exe`. GitHub must report a SHA-256 digest for the
+asset; an update without one is refused. The app compares numeric versions, so `v0.10.0` is newer
+than `v0.9.0`.
 
 ## Development
 

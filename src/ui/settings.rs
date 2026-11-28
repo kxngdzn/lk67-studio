@@ -7,6 +7,7 @@ use crate::driver::KeyboardDriver;
 use crate::model::keycode::KeyCode;
 use crate::model::store;
 use crate::ui::{theme, widgets};
+use crate::update::{self, Phase};
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let index = app.cfg.active_profile;
@@ -180,6 +181,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     });
 
     ui.add_space(8.0);
+    updates(app, ui);
+
+    ui.add_space(8.0);
     theme::card(ui, "About / limitations", |ui| {
         ui.label(
             RichText::new(concat!("LK67 Studio ", env!("CARGO_PKG_VERSION")))
@@ -192,7 +196,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         );
         theme::hint(
             ui,
-            "Mapping, macros, effects and audio/screen analysis all run locally. Nothing is uploaded.",
+            "Mapping, macros, effects and audio/screen analysis all run locally. The only network access is the GitHub release check and update download.",
         );
         theme::hint(
             ui,
@@ -225,5 +229,128 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.ui.confirm_reset = false;
         app.ui.dirty = true;
         app.notify("Profile reset to defaults");
+    }
+}
+
+fn updates(app: &mut App, ui: &mut egui::Ui) {
+    let phase = app.updater.phase().clone();
+    let available = app.updater.available_version();
+    let context = ui.ctx().clone();
+    let mut check = false;
+    let mut download = false;
+    let mut install = false;
+
+    theme::card(ui, "Updates", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("LK67 Studio {}", update::Version::current()))
+                    .size(13.0)
+                    .strong(),
+            );
+            match &phase {
+                Phase::Idle => theme::badge(ui, "NOT CHECKED", theme::MUTED),
+                Phase::Checking => theme::badge(ui, "CHECKING", theme::MUTED),
+                Phase::UpToDate { .. } => theme::badge(ui, "UP TO DATE", theme::OK),
+                Phase::Available { .. } => theme::badge(ui, "UPDATE AVAILABLE", theme::WARN),
+                Phase::Downloading { .. } => theme::badge(ui, "DOWNLOADING", theme::WARN),
+                Phase::Ready { .. } => theme::badge(ui, "READY", theme::ACCENT),
+                Phase::Installing => theme::badge(ui, "INSTALLING", theme::WARN),
+                Phase::Failed { .. } => theme::badge(ui, "UPDATE ERROR", theme::DANGER),
+            }
+        });
+        ui.add_space(4.0);
+
+        match &phase {
+            Phase::Idle => {
+                theme::hint(ui, "Check GitHub for the latest LK67 Studio release.");
+                if ui.button("Check for updates").clicked() {
+                    check = true;
+                }
+            }
+            Phase::Checking => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Checking the latest GitHub release...");
+                });
+            }
+            Phase::UpToDate { latest } => {
+                ui.label(format!("Latest release: v{latest}. You are up to date."));
+                if ui.button("Check again").clicked() {
+                    check = true;
+                }
+            }
+            Phase::Available { version } => {
+                ui.label(format!("LK67 Studio v{version} is available."));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(egui::Button::new("Download update").fill(theme::ACCENT_DIM))
+                        .clicked()
+                    {
+                        download = true;
+                    }
+                    if ui.button("Check again").clicked() {
+                        check = true;
+                    }
+                });
+            }
+            Phase::Downloading {
+                version,
+                downloaded,
+                total,
+            } => {
+                let fraction = *downloaded as f32 / (*total).max(1) as f32;
+                ui.label(format!(
+                    "Downloading v{version}: {:.1} of {:.1} MB",
+                    *downloaded as f32 / (1024.0 * 1024.0),
+                    *total as f32 / (1024.0 * 1024.0)
+                ));
+                ui.add(egui::ProgressBar::new(fraction).show_percentage());
+            }
+            Phase::Ready { version } => {
+                ui.label(format!(
+                    "LK67 Studio v{version} was downloaded and passed its SHA-256 check."
+                ));
+                let button = egui::Button::new("Restart & install").fill(theme::ACCENT_DIM);
+                if ui.add(button).clicked() {
+                    install = true;
+                }
+                if cfg!(debug_assertions) {
+                    theme::hint(ui, "OTA installation is disabled in debug builds.");
+                }
+            }
+            Phase::Installing => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Restarting to install the update...");
+                });
+            }
+            Phase::Failed { message } => {
+                widgets::status_text(ui, message, false);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Check again").clicked() {
+                        check = true;
+                    }
+                    if available.is_some() && ui.button("Download update").clicked() {
+                        download = true;
+                    }
+                });
+            }
+        }
+
+        ui.add_space(4.0);
+        theme::hint(
+            ui,
+            "The app checks GitHub on launch. Downloads are verified against the release SHA-256 digest before the executable is replaced and relaunched.",
+        );
+    });
+
+    if check {
+        app.updater.check_for_updates(context.clone(), true);
+    }
+    if download {
+        app.updater.download(context.clone());
+    }
+    if install {
+        app.install_update(&context);
     }
 }

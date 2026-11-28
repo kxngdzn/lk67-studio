@@ -7,8 +7,18 @@ mod model;
 mod rgb;
 mod tray;
 mod ui;
+mod update;
 
 fn main() -> eframe::Result {
+    // Applied by the downloaded executable in a short-lived helper process; it
+    // must run before any window, tray or HID setup.
+    if let Some((target, parent_pid)) = update::requested_apply_target() {
+        update::apply_update(&target, parent_pid);
+    }
+    if std::env::args().any(|arg| arg == "--check-updates") {
+        check_updates();
+        return Ok(());
+    }
     if std::env::args().any(|arg| arg == "--probe") {
         probe();
         return Ok(());
@@ -30,6 +40,28 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
     )
+}
+
+/// One-shot release lookup for diagnosing OTA without opening the UI.
+fn check_updates() {
+    println!("current: v{}", update::Version::current());
+    match update::check_now() {
+        Ok(result) => {
+            println!("latest: v{}", result.latest);
+            if let Some(release) = result.update {
+                println!(
+                    "update: v{} ({}, {} bytes)",
+                    release.version, release.asset_name, release.size
+                );
+            } else {
+                println!("update: none");
+            }
+        }
+        Err(err) => {
+            eprintln!("update check failed: {err}");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Watch every consumer/vendor collection of the keyboard and log input reports

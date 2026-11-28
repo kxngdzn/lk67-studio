@@ -23,6 +23,7 @@ use crate::rgb::{
 };
 use crate::ui::keymap::{KeymapView, show as keymap_show};
 use crate::ui::{Page, Tool, UiState, theme, widgets};
+use crate::update::Updater;
 
 pub struct App {
     pub cfg: Config,
@@ -60,8 +61,10 @@ pub struct App {
     pub last_lighting_mode: Option<LightingMode>,
     /// Tray icon, when the platform accepted one.
     pub tray: Option<crate::tray::Tray>,
-    /// Set by the tray's Quit item so the close request is not turned into a hide.
+    /// Set by the tray's Quit item or the updater so a close is not turned into a hide.
     pub quitting: Arc<AtomicBool>,
+    /// GitHub release check and downloaded update lifecycle.
+    pub updater: Updater,
 }
 
 impl App {
@@ -135,6 +138,7 @@ impl App {
             last_lighting_mode: None,
             tray: None,
             quitting: Arc::new(AtomicBool::new(false)),
+            updater: Updater::new(),
         };
         app.player.sync_macros(&app.cfg.profile().macros);
         // Push the active profile's lighting on launch: the board keeps whichever
@@ -142,6 +146,7 @@ impl App {
         let mut app = app;
         app.sync_picture();
         app.ui.apply_lighting = true;
+        app.updater.check_for_updates(cc.egui_ctx.clone(), false);
         app.tray = crate::tray::build(&cc.egui_ctx, app.quitting.clone());
         if app.tray.is_none() {
             app.ui
@@ -241,6 +246,19 @@ impl App {
                 self.ui.notify(format!("Saved {}", path.display()));
             }
             Err(err) => self.ui.notify(format!("Save failed: {err}")),
+        }
+    }
+
+    /// Launch the downloaded executable as the updater helper and close this
+    /// process so Windows releases the old binary for replacement.
+    pub fn install_update(&mut self, ctx: &egui::Context) {
+        match self.updater.install() {
+            Ok(()) => {
+                let _ = self.cfg.save();
+                self.quitting.store(true, Ordering::Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(err) => self.ui.notify(format!("Update install failed: {err}")),
         }
     }
 
@@ -700,6 +718,10 @@ impl App {
             .as_secs_f32()
             .clamp(0.0, 0.1);
         self.last_frame = now;
+        self.updater.poll();
+        if let Some(notice) = self.updater.take_notice() {
+            self.ui.notify(notice);
+        }
 
         while let Ok(event) = self.knob.events.try_recv() {
             match event {
