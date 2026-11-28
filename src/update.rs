@@ -543,12 +543,42 @@ fn clean_update_cache() {
     let Ok(entries) = fs::read_dir(&directory) else {
         return;
     };
+    let mut blocked = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         if name.ends_with(".exe") || name.ends_with(".part") || name.ends_with(".pending") {
-            let _ = fs::remove_file(entry.path());
+            let path = entry.path();
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => blocked.push(path),
+            }
         }
     }
+    if blocked.is_empty() {
+        return;
+    }
+    // The downloaded executable performs the replacement and then relaunches
+    // this app. It can still be exiting while the new process starts, so its
+    // own flash-backed update file is briefly locked. Retry in the background
+    // instead of leaving the 19 MB helper behind or delaying startup.
+    let _ = std::thread::Builder::new()
+        .name("lk67-update-cleanup".into())
+        .spawn(move || {
+            for attempt in 0..50 {
+                if blocked.is_empty() {
+                    break;
+                }
+                if attempt > 0 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                blocked.retain(|path| match fs::remove_file(path) {
+                    Ok(()) => false,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(_) => true,
+                });
+            }
+        });
 }
 
 /// The internal `--apply-update <path> <pid>` argument used by the downloaded

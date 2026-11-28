@@ -11,22 +11,49 @@ use crate::ui::{ActionKind, UiState, theme, widgets};
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let profile_index = app.cfg.active_profile;
+    let remapped = app.cfg.profiles[profile_index].remap_count();
 
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Reset whole keymap").clicked() {
-            app.profile_mut().reset_keymap();
-            app.ui.dirty = true;
-            app.notify("Keymap reset to the stock LK67 layout");
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            theme::hint(
-                ui,
-                format!("{} remapped", app.cfg.profiles[profile_index].remap_count()),
-            );
+    egui::Frame::NONE
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.0, theme::STROKE))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin {
+            left: 10,
+            right: 10,
+            top: 7,
+            bottom: 7,
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new("Reset whole keymap")
+                            .fill(theme::PANEL_2)
+                            .min_size(egui::vec2(0.0, 26.0)),
+                    )
+                    .clicked()
+                {
+                    app.profile_mut().reset_keymap();
+                    app.ui.dirty = true;
+                    app.notify("Keymap reset to the stock LK67 layout");
+                }
+                let count = format!("{remapped} REMAPPED");
+                theme::badge(
+                    ui,
+                    &count,
+                    if remapped == 0 {
+                        theme::MUTED
+                    } else {
+                        theme::WARN
+                    },
+                );
+                ui.add_space(4.0);
+                theme::hint(ui, "Changes apply immediately and save automatically.");
+            });
         });
-    });
 
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     ui.columns(2, |cols| {
         selected_card(app, &mut cols[0], profile_index);
         let height = cols[0].min_rect().height();
@@ -48,7 +75,12 @@ fn knob_card(app: &mut App, ui: &mut egui::Ui, profile_index: usize) {
         let mut turn = app.cfg.settings.knob_turn;
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("PRESS").size(10.0).color(theme::MUTED));
+            ui.label(
+                RichText::new("PRESS")
+                    .size(10.5)
+                    .strong()
+                    .color(theme::MUTED_STRONG),
+            );
             ui.label(RichText::new(press.summary(&macros)).size(11.5));
             if ui.button("Play/Pause").clicked() {
                 set_media = Some(MediaKey::PlayPause);
@@ -63,7 +95,12 @@ fn knob_card(app: &mut App, ui: &mut egui::Ui, profile_index: usize) {
         });
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("TURN").size(10.0).color(theme::MUTED));
+            ui.label(
+                RichText::new("TURN")
+                    .size(10.5)
+                    .strong()
+                    .color(theme::MUTED_STRONG),
+            );
             egui::ComboBox::from_id_salt("knob-turn")
                 .selected_text(turn.label())
                 .width(180.0)
@@ -114,8 +151,18 @@ fn knob_card(app: &mut App, ui: &mut egui::Ui, profile_index: usize) {
 fn selected_card(app: &mut App, ui: &mut egui::Ui, profile_index: usize) {
     theme::card(ui, "Selected key", |ui| {
         let Some(index) = app.ui.selected else {
-            theme::hint(ui, "Click any key on the canvas above to inspect it.");
-            theme::hint(ui, "Keys show the active layer, live RGB and remap state.");
+            theme::badge(ui, "INSPECTOR READY", theme::PANEL_3);
+            ui.add_space(4.0);
+            theme::hint(
+                ui,
+                "Choose a key on the canvas to inspect its assignment, or start with the knob.",
+            );
+            if let Some(knob) = layout().index_of_vk(0xB3) {
+                if ui.button("Inspect the knob").clicked() {
+                    app.ui.selected = Some(knob);
+                    app.load_action_into_editor(knob);
+                }
+            }
             return;
         };
         let profile = &app.cfg.profiles[profile_index];
@@ -173,11 +220,21 @@ fn selected_card(app: &mut App, ui: &mut egui::Ui, profile_index: usize) {
 fn assignment_card(app: &mut App, ui: &mut egui::Ui, profile_index: usize, height: f32) {
     theme::card_fill(ui, "Assignment", height, |ui| {
         if app.ui.selected.is_none() {
-            theme::hint(ui, "Nothing selected.");
+            theme::badge(ui, "NO KEY SELECTED", theme::PANEL_3);
+            ui.add_space(4.0);
+            theme::hint(
+                ui,
+                "Select a key above and its current action will load here for editing.",
+            );
             return;
         }
         ui.horizontal(|ui| {
-            ui.label(RichText::new("TYPE").size(10.0).color(theme::MUTED));
+            ui.label(
+                RichText::new("TYPE")
+                    .size(10.5)
+                    .strong()
+                    .color(theme::MUTED_STRONG),
+            );
             egui::ComboBox::from_id_salt("assign-kind")
                 .selected_text(app.ui.assign_kind.label())
                 .width(170.0)

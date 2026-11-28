@@ -25,6 +25,10 @@ use crate::ui::keymap::{KeymapView, show as keymap_show};
 use crate::ui::{Page, Tool, UiState, theme, widgets};
 use crate::update::Updater;
 
+/// Working area width. Wider windows centre this column instead of stretching
+/// the keyboard and inspector cards across the whole screen.
+const WORKSPACE_MAX_WIDTH: f32 = 1180.0;
+
 pub struct App {
     pub cfg: Config,
     pub driver: Lk67Driver,
@@ -100,6 +104,9 @@ impl App {
         let mut ui = UiState::default();
         ui.paint_color = cfg.profile().lighting.colors[0];
         ui.selected_macro = cfg.profile().macros.first().map(|m| m.id);
+        // Start with the knob inspected so the canvas, selected-key card and
+        // assignment editor are useful before the first click.
+        ui.selected = Some(layout().index_of_vk(0xB3).unwrap_or(0));
         match &hook.error {
             Some(err) => ui.notify(format!("Keyboard hook unavailable: {err}")),
             None => {
@@ -144,6 +151,9 @@ impl App {
         // Push the active profile's lighting on launch: the board keeps whichever
         // mode it was last left in, including host-fed music/screen modes.
         let mut app = app;
+        if let Some(index) = app.ui.selected {
+            app.load_action_into_editor(index);
+        }
         app.sync_picture();
         app.ui.apply_lighting = true;
         app.updater.check_for_updates(cc.egui_ctx.clone(), false);
@@ -242,7 +252,14 @@ impl App {
     pub fn save_now(&mut self) {
         match self.cfg.save() {
             Ok(path) => {
+                // A manual save may run before the end-of-frame sync that
+                // normally publishes dirty edits to the hook and macro player.
+                self.player.sync_macros(&self.cfg.profile().macros);
+                self.hook
+                    .set_config(HookConfig::build(&self.cfg.settings, self.cfg.profile()));
                 self.saved_at = Some(Instant::now());
+                self.save_due = None;
+                self.ui.dirty = false;
                 self.ui.notify(format!("Saved {}", path.display()));
             }
             Err(err) => self.ui.notify(format!("Save failed: {err}")),
@@ -271,7 +288,9 @@ impl App {
         self.player.sync_macros(&profile.macros);
         self.hook
             .set_config(HookConfig::build(&self.cfg.settings, profile));
-        self.ui.selected = None;
+        if let Some(index) = self.ui.selected {
+            self.load_action_into_editor(index);
+        }
         self.ui.selected_macro = self.cfg.profile().macros.first().map(|m| m.id);
         self.ui.paint_color = self.cfg.profile().lighting.colors[0];
         self.ui.fn_held = false;
@@ -981,7 +1000,7 @@ impl App {
         let profile_index = self.cfg.active_profile;
         let lighting_mode = self.cfg.profile().lighting.mode;
         let mut tool = self.ui.tool;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("LK67 65%").size(15.0).strong());
             theme::badge(ui, "68 KEYS", theme::ACCENT);
             ui.separator();
@@ -1006,13 +1025,19 @@ impl App {
                 }
             }
             ui.separator();
+            ui.label(
+                egui::RichText::new("MODE")
+                    .size(11.0)
+                    .strong()
+                    .color(theme::MUTED_STRONG),
+            );
             tool = self.ui.tool;
-            ui.selectable_value(&mut self.ui.tool, Tool::Select, "Select");
-            ui.selectable_value(&mut self.ui.tool, Tool::Paint, "Paint");
+            let _ = widgets::tool_mode_button(ui, Tool::Select, &mut self.ui.tool);
+            let _ = widgets::tool_mode_button(ui, Tool::Paint, &mut self.ui.tool);
             if tool != self.ui.tool {
                 let message = match self.ui.tool {
                     Tool::Paint => "Paint mode: click or drag keys to colour them",
-                    Tool::Select => "Select mode",
+                    Tool::Select => "Select mode: click a key to edit its assignment",
                 };
                 self.ui.notify(message);
             }
@@ -1094,6 +1119,7 @@ impl App {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let mut switch = None;
+        let mut save = false;
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("LK67")
@@ -1104,28 +1130,10 @@ impl App {
             ui.label(egui::RichText::new("Studio").size(20.0).strong());
             ui.add_space(4.0);
             theme::badge(ui, "65% RGB", theme::PANEL_3);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (color, label) = match self.driver.status() {
-                    DeviceStatus::Connected { .. } => (theme::OK, "CONNECTED"),
-                    DeviceStatus::Simulation => (theme::WARN, "DRY-RUN"),
-                    DeviceStatus::Disconnected => (theme::DANGER, "OFFLINE"),
-                };
-                theme::badge(ui, label, color);
-                if self.ui.dirty || self.save_due.is_some() {
-                    theme::badge(ui, "UNSAVED", theme::WARN);
-                } else if self.saved_at.is_some() {
-                    theme::badge(ui, "SAVED", theme::ACCENT_DIM);
-                }
-            });
         });
-        ui.add_space(2.0);
+        ui.add_space(3.0);
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("PROFILE")
-                    .size(10.0)
-                    .strong()
-                    .color(theme::MUTED),
-            );
+            theme::section_label(ui, "Profile");
             for slot in 0..self.cfg.profiles.len() {
                 let selected = self.cfg.active_profile == slot;
                 let name = widgets::truncate(&self.cfg.profiles[slot].name, 16);
@@ -1146,25 +1154,55 @@ impl App {
                 });
                 self.ui.dirty = true;
             }
+            let unsaved = self.ui.dirty || self.save_due.is_some();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Save now").clicked() {
-                    self.save_now();
+                let button =
+                    egui::Button::new(egui::RichText::new("Save now").size(11.5).strong().color(
+                        if unsaved {
+                            egui::Color32::from_rgb(12, 16, 22)
+                        } else {
+                            theme::MUTED
+                        },
+                    ))
+                    .fill(if unsaved {
+                        theme::ACCENT
+                    } else {
+                        theme::PANEL_2
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if unsaved {
+                            theme::ACCENT
+                        } else {
+                            theme::STROKE
+                        },
+                    ))
+                    .min_size(egui::vec2(96.0, 26.0));
+                if unsaved {
+                    if ui
+                        .add(button)
+                        .on_hover_text("Save changes to disk now")
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                } else {
+                    ui.add_enabled(false, button)
+                        .on_hover_text("All changes are saved");
                 }
             });
         });
         if let Some(slot) = switch {
             self.switch_profile(slot);
         }
+        if save {
+            self.save_now();
+        }
     }
 
     fn nav(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new("WORKSPACE")
-                .size(10.0)
-                .strong()
-                .color(theme::MUTED),
-        );
+        theme::section_label(ui, "Workspace");
         for page in Page::ALL {
             let selected = self.ui.page == page;
             let text = egui::RichText::new(page.label()).size(13.0);
@@ -1177,12 +1215,7 @@ impl App {
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new("CONNECTION")
-                .size(10.0)
-                .strong()
-                .color(theme::MUTED),
-        );
+        theme::section_label(ui, "Connection");
         theme::card(ui, "", |ui| {
             let status = self.driver.status().clone();
             match &status {
@@ -1191,45 +1224,53 @@ impl App {
                     manufacturer,
                     ..
                 } => {
-                    ui.label(
-                        egui::RichText::new(if product.is_empty() { "LK67" } else { product })
-                            .size(13.0)
-                            .strong(),
-                    );
+                    ui.horizontal(|ui| {
+                        let (dot, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.5, theme::OK);
+                        ui.label(
+                            egui::RichText::new(if product.is_empty() { "LK67" } else { product })
+                                .size(13.0)
+                                .strong(),
+                        );
+                    });
                     ui.label(
                         egui::RichText::new(manufacturer)
-                            .size(10.5)
+                            .size(11.0)
                             .color(theme::MUTED),
                     );
                 }
                 DeviceStatus::Simulation => {
-                    ui.label(
-                        egui::RichText::new("Simulation mode")
-                            .size(13.0)
-                            .strong()
-                            .color(theme::WARN),
-                    );
+                    ui.horizontal(|ui| {
+                        theme::badge(ui, "DRY-RUN", theme::WARN);
+                        ui.label(egui::RichText::new("Simulation").size(13.0).strong());
+                    });
                     ui.label(
                         egui::RichText::new("Packets are validated, never written")
-                            .size(10.5)
+                            .size(11.0)
                             .color(theme::MUTED),
                     );
                 }
                 DeviceStatus::Disconnected => {
-                    ui.label(
-                        egui::RichText::new("No device")
-                            .size(13.0)
-                            .strong()
-                            .color(theme::DANGER),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new("Scanning for keyboard")
+                                .size(12.5)
+                                .strong()
+                                .color(theme::MUTED_STRONG),
+                        );
+                    });
                     ui.label(
                         egui::RichText::new(format!(
-                            "Looking for {:04X}:{:04X}",
+                            "{:04X}:{:04X}",
                             self.cfg.driver.vid, self.cfg.driver.pid
                         ))
+                        .monospace()
                         .size(10.5)
                         .color(theme::MUTED),
                     );
+                    theme::hint(ui, "Connect the cable or rescan from Driver.");
                 }
             }
             ui.add_space(4.0);
@@ -1247,7 +1288,7 @@ impl App {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             ui.label(
                 egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                    .size(9.5)
+                    .size(10.0)
                     .color(theme::MUTED),
             );
         });
@@ -1255,17 +1296,6 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            match self.driver.status() {
-                DeviceStatus::Connected { .. } => {}
-                DeviceStatus::Simulation => theme::badge(ui, "DRY-RUN", theme::WARN),
-                DeviceStatus::Disconnected => theme::badge(ui, "OFFLINE", theme::DANGER),
-            }
-            ui.label(
-                egui::RichText::new(self.driver.status().label())
-                    .size(11.0)
-                    .color(theme::MUTED),
-            );
-            ui.separator();
             ui.label(
                 egui::RichText::new(format!(
                     "P{} - {}",
@@ -1308,27 +1338,40 @@ impl App {
     }
 
     fn central(&mut self, ui: &mut egui::Ui) {
-        self.keymap_panel(ui);
-        ui.add_space(6.0);
-        ui.separator();
-        ui.add_space(6.0);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .id_salt("page-scroll")
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                match self.ui.page {
-                    Page::Remap => crate::ui::remap::draw(self, ui),
-                    Page::Lighting => crate::ui::lighting::draw(self, ui),
-                    Page::Macros => crate::ui::macros::draw(self, ui),
-                    Page::Tester => crate::ui::tester::draw(self, ui),
-                    Page::Music => crate::ui::music::draw(self, ui),
-                    Page::Screen => crate::ui::screen::draw(self, ui),
-                    Page::Driver => crate::ui::driver::draw(self, ui),
-                    Page::Settings => crate::ui::settings::draw(self, ui),
-                }
-                ui.add_space(12.0);
-            });
+        let available = ui.available_width();
+        let width = available.min(WORKSPACE_MAX_WIDTH);
+        let margin = ((available - width) * 0.5).max(0.0);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+            ui.add_space(margin);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, ui.available_height()),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width);
+                    self.keymap_panel(ui);
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .id_salt("page-scroll")
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            match self.ui.page {
+                                Page::Remap => crate::ui::remap::draw(self, ui),
+                                Page::Lighting => crate::ui::lighting::draw(self, ui),
+                                Page::Macros => crate::ui::macros::draw(self, ui),
+                                Page::Tester => crate::ui::tester::draw(self, ui),
+                                Page::Music => crate::ui::music::draw(self, ui),
+                                Page::Screen => crate::ui::screen::draw(self, ui),
+                                Page::Driver => crate::ui::driver::draw(self, ui),
+                                Page::Settings => crate::ui::settings::draw(self, ui),
+                            }
+                            ui.add_space(12.0);
+                        });
+                },
+            );
+        });
     }
 }
 

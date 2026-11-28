@@ -6,7 +6,7 @@ use crate::model::keycode::{KEY_TABLE, KeyCode};
 use crate::model::lighting::PALETTE_SLOTS;
 use crate::rgb::music::BANDS;
 use crate::rgb::screen::ScreenSnapshot;
-use crate::ui::theme;
+use crate::ui::{Tool, theme};
 
 /// Dropdown over every key code, with a filter row for fast picking.
 pub fn key_picker(ui: &mut egui::Ui, id: &str, value: &mut KeyCode) -> bool {
@@ -38,6 +38,85 @@ pub fn mods_row(ui: &mut egui::Ui, mods: &mut crate::model::action::Mods) -> boo
     changed |= ui.checkbox(&mut mods.alt, "Alt").changed();
     changed |= ui.checkbox(&mut mods.win, "Win").changed();
     changed
+}
+
+/// Select/Paint chips with a drawn icon and an explicit active treatment.
+pub fn tool_mode_button(ui: &mut egui::Ui, tool: Tool, current: &mut Tool) -> bool {
+    let selected = *current == tool;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(86.0, 26.0), Sense::click());
+    let hovered = response.hovered();
+    let (fill, border) = if selected {
+        (theme::ACCENT_DIM, theme::ACCENT)
+    } else if hovered {
+        (theme::PANEL_3, theme::ACCENT_DIM)
+    } else {
+        (theme::PANEL_2, theme::STROKE)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 7.0, fill);
+    painter.rect_stroke(
+        rect,
+        7.0,
+        Stroke::new(if selected { 1.5 } else { 1.0 }, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let icon = egui::pos2(rect.left() + 16.0, rect.center().y);
+    let icon_color = if selected {
+        theme::TEXT
+    } else {
+        theme::MUTED_STRONG
+    };
+    match tool {
+        Tool::Select => {
+            let outline = Stroke::new(1.6, icon_color);
+            let p = icon + egui::vec2(-4.0, -6.0);
+            painter.line_segment([p, p + egui::vec2(0.0, 10.5)], outline);
+            painter.line_segment([p, p + egui::vec2(7.2, 6.8)], outline);
+            painter.line_segment(
+                [p + egui::vec2(7.2, 6.8), p + egui::vec2(2.7, 7.4)],
+                outline,
+            );
+            painter.line_segment(
+                [p + egui::vec2(2.7, 7.4), p + egui::vec2(4.4, 10.4)],
+                outline,
+            );
+        }
+        Tool::Paint => {
+            painter.circle_stroke(icon, 5.2, Stroke::new(1.3, icon_color));
+            painter.circle_filled(icon + egui::vec2(-2.0, -1.6), 1.35, theme::WARN);
+            painter.circle_filled(icon + egui::vec2(1.9, -2.1), 1.35, theme::ACCENT);
+            painter.circle_filled(icon + egui::vec2(0.2, 2.0), 1.35, theme::DANGER);
+        }
+    }
+
+    painter.text(
+        egui::pos2(rect.left() + 28.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        match tool {
+            Tool::Select => "Select",
+            Tool::Paint => "Paint",
+        },
+        egui::FontId::proportional(12.0),
+        if selected {
+            theme::TEXT
+        } else {
+            theme::MUTED_STRONG
+        },
+    );
+
+    let clicked = response.clicked();
+    if clicked {
+        *current = tool;
+    }
+    let tip = match tool {
+        Tool::Select => "Select mode: click a key to edit its assignment",
+        Tool::Paint => "Paint mode: click or drag keys to change their RGB colour",
+    };
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip);
+    clicked
 }
 
 /// Clickable palette swatches; returns the slot the user clicked.

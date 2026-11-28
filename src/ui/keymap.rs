@@ -49,7 +49,9 @@ pub struct KeymapResponse {
 pub fn show(ui: &mut egui::Ui, view: &KeymapView<'_>) -> KeymapResponse {
     let mut result = KeymapResponse::default();
     let layout = view.layout;
-    let width = ui.available_width().min(1120.0).max(320.0);
+    // The workspace itself is width-capped, so the board can fill it instead of
+    // leaving a gutter on wide screens.
+    let width = ui.available_width().max(320.0);
 
     // The canvas includes the case around the keys, so the unit is slightly smaller
     // than available_width / layout.width.
@@ -301,7 +303,7 @@ fn draw_keycap(
     let face_radius = (radius - inset * 0.6).max(2.0);
     painter.rect_filled(face, face_radius, fill);
 
-    // Top light and bottom shade read as a sculpted cap without a texture.
+    // A crisp top bevel and an inner rim give the cap a moulded, tactile edge.
     let top_y = face.top() + 0.7;
     painter.line_segment(
         [
@@ -310,8 +312,17 @@ fn draw_keycap(
         ],
         Stroke::new(
             1.0,
-            Color32::from_white_alpha(if pressed { 10 } else { 26 }),
+            Color32::from_white_alpha(if pressed { 18 } else { 44 }),
         ),
+    );
+    painter.rect_stroke(
+        face,
+        face_radius,
+        Stroke::new(
+            1.0,
+            Color32::from_white_alpha(if pressed { 14 } else { 26 }),
+        ),
+        egui::StrokeKind::Inside,
     );
     let bottom_y = face.bottom() - 0.8;
     painter.line_segment(
@@ -331,24 +342,37 @@ fn draw_keycap(
     }
 
     if selected {
+        // White halo plus a teal ring stays legible over any per-key colour.
         painter.rect_stroke(
-            cap.expand(0.5),
-            radius + 0.5,
-            Stroke::new(2.0, theme::ACCENT),
+            cap.expand(1.0),
+            radius + 1.0,
+            Stroke::new(1.0, Color32::from_white_alpha(210)),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            cap,
+            radius,
+            Stroke::new(2.5, theme::ACCENT),
             egui::StrokeKind::Inside,
         );
     } else if hovered {
         painter.rect_stroke(
+            cap.expand(1.0),
+            radius + 1.0,
+            Stroke::new(1.0, Color32::from_white_alpha(65)),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_stroke(
             cap,
             radius,
-            Stroke::new(1.0, theme::ACCENT_DIM),
+            Stroke::new(2.0, theme::ACCENT),
             egui::StrokeKind::Inside,
         );
     } else {
         painter.rect_stroke(
             cap,
             radius,
-            Stroke::new(1.0, Color32::from_black_alpha(90)),
+            Stroke::new(1.0, Color32::from_white_alpha(22)),
             egui::StrokeKind::Inside,
         );
     }
@@ -377,68 +401,104 @@ fn draw_knob(
             rgba(led, if pressed { 55 } else { 28 }),
         );
     }
+    // Contact shadow and a light metal rim around the knurled body.
     painter.circle_filled(
-        center + vec2(0.0, unit * 0.03),
-        radius,
-        Color32::from_black_alpha(130),
+        center + vec2(0.0, unit * 0.035),
+        radius * 1.01,
+        Color32::from_black_alpha(140),
     );
-    painter.circle_filled(center, radius, Color32::from_rgb(22, 24, 28));
+    painter.circle_filled(center, radius, Color32::from_rgb(19, 21, 26));
     painter.circle_stroke(
         center,
         radius,
-        Stroke::new(1.0, Color32::from_rgb(72, 78, 88)),
+        Stroke::new(1.4, Color32::from_rgb(91, 98, 110)),
+    );
+    painter.circle_stroke(
+        center,
+        radius * 0.93,
+        Stroke::new(1.0, Color32::from_black_alpha(95)),
     );
 
-    // Knurling around the edge.
-    let ticks = 28;
+    // Alternating major/minor ticks read as a machined knurl rather than a dial.
+    let ticks = 36;
     for tick in 0..ticks {
+        let major = tick % 6 == 0;
         let angle = tick as f32 / ticks as f32 * TAU;
         let (sin, cos) = angle.sin_cos();
         painter.line_segment(
             [
-                center + vec2(cos, sin) * (radius * 0.86),
-                center + vec2(cos, sin) * (radius * 0.97),
+                center + vec2(cos, sin) * (radius * if major { 0.76 } else { 0.87 }),
+                center + vec2(cos, sin) * (radius * if major { 0.975 } else { 0.955 }),
             ],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(126, 132, 142, 85)),
+            Stroke::new(
+                if major { 1.25 } else { 1.0 },
+                Color32::from_rgba_unmultiplied(148, 156, 170, if major { 120 } else { 66 }),
+            ),
         );
     }
 
-    painter.circle_filled(center, radius * 0.78, Color32::from_rgb(38, 41, 47));
+    painter.circle_filled(center, radius * 0.76, Color32::from_rgb(37, 40, 47));
     painter.circle_stroke(
         center,
-        radius * 0.78,
-        Stroke::new(1.0, Color32::from_rgb(58, 63, 72)),
+        radius * 0.76,
+        Stroke::new(1.0, Color32::from_rgb(82, 89, 102)),
     );
-    // A fixed pointer notch, as on the stock knob.
+    painter.circle_stroke(
+        center,
+        radius * 0.68,
+        Stroke::new(1.0, Color32::from_white_alpha(15)),
+    );
+    painter.circle_filled(center, radius * 0.15, Color32::from_rgb(25, 28, 34));
+    painter.circle_stroke(
+        center,
+        radius * 0.15,
+        Stroke::new(1.0, Color32::from_rgb(66, 73, 86)),
+    );
+
+    // Bright indicator with a dark drop shadow and an accent tip.
     let angle: f32 = -0.72;
     let (sin, cos) = angle.sin_cos();
+    let direction = vec2(cos, sin);
+    let start = center + direction * radius * 0.19;
+    let end = center + direction * radius * 0.67;
+    let width = (unit * 0.036).clamp(1.8, 3.2);
     painter.line_segment(
-        [
-            center + vec2(cos, sin) * radius * 0.18,
-            center + vec2(cos, sin) * radius * 0.66,
-        ],
-        Stroke::new(
-            (unit * 0.035).clamp(1.5, 3.0),
-            Color32::from_rgb(214, 219, 228),
-        ),
+        [start + vec2(0.9, 1.1), end + vec2(0.9, 1.1)],
+        Stroke::new(width + 1.6, Color32::from_black_alpha(150)),
     );
+    painter.line_segment(
+        [start, end],
+        Stroke::new(width, Color32::from_rgb(238, 243, 249)),
+    );
+    painter.circle_filled(end, width * 0.85, theme::ACCENT);
+    painter.circle_filled(start, width * 0.5, Color32::from_rgb(22, 25, 31));
 
     if selected {
         painter.circle_stroke(
             center,
-            radius + unit * 0.035,
-            Stroke::new(2.0, theme::ACCENT),
+            radius + unit * 0.045,
+            Stroke::new(1.0, Color32::from_white_alpha(210)),
+        );
+        painter.circle_stroke(
+            center,
+            radius + unit * 0.02,
+            Stroke::new(2.5, theme::ACCENT),
         );
     } else if hovered {
         painter.circle_stroke(
             center,
-            radius + unit * 0.02,
-            Stroke::new(1.0, theme::ACCENT_DIM),
+            radius + unit * 0.04,
+            Stroke::new(1.0, Color32::from_white_alpha(65)),
+        );
+        painter.circle_stroke(
+            center,
+            radius + unit * 0.015,
+            Stroke::new(2.0, theme::ACCENT),
         );
     }
     if marked {
         let at = center + vec2(radius * 0.52, -radius * 0.52);
-        painter.circle_filled(at, (unit * 0.035).clamp(1.6, 2.6), theme::ACCENT);
+        painter.circle_filled(at, (unit * 0.036).clamp(1.7, 2.8), theme::ACCENT);
     }
 }
 
@@ -461,22 +521,25 @@ fn draw_legends(
     } else {
         widgets::truncate(&base_label, if key.w > 1.4 { 14 } else { 7 })
     };
-    let font_size = (unit * 0.22).clamp(8.0, 14.0);
-    painter.text(
+    let font_size = (unit * 0.225).clamp(8.5, 14.5);
+    shadowed_text(
+        painter,
         rect.center(),
         Align2::CENTER_CENTER,
-        center_label,
+        &center_label,
         FontId::proportional(font_size),
         LEGEND,
     );
 
-    // Base legend + FN hint.
+    // Base legend + FN hint. Both get a soft dark drop shadow so they stay
+    // legible over bright or multicoloured per-key lighting.
     if remapped {
-        let small = (unit * 0.145).clamp(6.0, 9.5);
-        painter.text(
+        let small = (unit * 0.15).clamp(6.5, 10.0);
+        shadowed_text(
+            painter,
             pos2(rect.left() + unit * 0.07, rect.top() + unit * 0.06),
             Align2::LEFT_TOP,
-            widgets::truncate(&base_label, 4),
+            &widgets::truncate(&base_label, 4),
             FontId::proportional(small),
             theme::MUTED,
         );
@@ -484,16 +547,35 @@ fn draw_legends(
     if view.layer == Layer::Normal && view.tool == Tool::Select {
         let fn_action = view.func.get(key.index).cloned().unwrap_or_default();
         if fn_action != *base_action {
-            let small = (unit * 0.135).clamp(5.5, 9.0);
-            painter.text(
+            let small = (unit * 0.14).clamp(6.0, 9.5);
+            shadowed_text(
+                painter,
                 pos2(rect.right() - unit * 0.08, rect.bottom() - unit * 0.07),
                 Align2::RIGHT_BOTTOM,
-                widgets::truncate(&fn_action.short(view.macros), 4),
+                &widgets::truncate(&fn_action.short(view.macros), 4),
                 FontId::proportional(small),
-                theme::ACCENT.gamma_multiply(0.75),
+                theme::ACCENT.gamma_multiply(0.85),
             );
         }
     }
+}
+
+fn shadowed_text(
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    align: Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) {
+    painter.text(
+        pos + vec2(0.9, 1.0),
+        align,
+        text,
+        font.clone(),
+        Color32::from_black_alpha(190),
+    );
+    painter.text(pos, align, text, font, color);
 }
 
 fn key_rect(origin: egui::Pos2, key: &KeyDef, unit: f32, gap: f32) -> Rect {
