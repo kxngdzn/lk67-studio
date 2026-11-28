@@ -1,0 +1,80 @@
+name: Build Windows release
+
+# Build-only. This workflow does not create a GitHub Release, upload a release
+# asset, or submit anything to SignPath.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release executable
+        run: cargo build --release --locked
+
+      - name: Validate metadata and stage artifact
+        id: package
+        shell: pwsh
+        run: |
+          $versionMatch = Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"'
+          if (-not $versionMatch) {
+            throw "Could not read the package version from Cargo.toml"
+          }
+          $version = $versionMatch.Matches[0].Groups[1].Value
+          $exe = "target/release/lk67-studio.exe"
+          $info = (Get-Item -LiteralPath $exe).VersionInfo
+          if ($info.ProductName -ne "LK67 Studio") {
+            throw "Unexpected ProductName: '$($info.ProductName)'"
+          }
+          if ($info.ProductVersion -notlike "$version*") {
+            throw "Unexpected ProductVersion: '$($info.ProductVersion)'"
+          }
+          if ($info.FileVersion -notlike "$version*") {
+            throw "Unexpected FileVersion: '$($info.FileVersion)'"
+          }
+          if ($info.OriginalFilename -ne "lk67-studio.exe") {
+            throw "Unexpected OriginalFilename: '$($info.OriginalFilename)'"
+          }
+
+          $assetName = "lk67-studio-v$version-windows-x64.exe"
+          $asset = Join-Path "target/release" $assetName
+          Copy-Item -LiteralPath $exe -Destination $asset -Force
+          $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "version=$version" >> $env:GITHUB_OUTPUT
+          @(
+            "### Windows release artifact",
+            "",
+            "- Version: ``$version``",
+            "- Artifact: ``$assetName``",
+            "- SHA-256: ``$hash``",
+            "- Signed: no (SignPath signing is not enabled yet)"
+          ) >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload unsigned Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lk67-studio-v${{ steps.package.outputs.version }}-windows-x64
+          path: target/release/lk67-studio-v${{ steps.package.outputs.version }}-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 30

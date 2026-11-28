@@ -132,6 +132,14 @@ asset named `lk67-studio-v<version>-windows-x64.exe`. GitHub must report a SHA-2
 asset; an update without one is refused. The app compares numeric versions, so `v0.10.0` is newer
 than `v0.9.0`.
 
+## Code signing policy
+
+Windows release executables are built from source by GitHub Actions and prepared for free code signing by [SignPath Foundation](https://signpath.org/). See the [code signing policy](CODE_SIGNING.md) for the signed-artifact scope, signing roles, privacy statement, system changes and uninstall instructions. Releases published before signing is enabled remain unsigned.
+
+## License
+
+LK67 Studio is released under the [MIT License](LICENSE).
+
 ## Development
 
 ```bash
