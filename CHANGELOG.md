@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.1 - 2026-11-28
+
+### New features
+
+- **Picture lighting mode.** Map a PNG, JPEG, GIF, BMP or WebP image onto the 68 key footprints
+  with Cover, Contain or Stretch fit and brightness control. The mapped result is uploaded to the
+  keyboard as one flash-backed still picture; animated GIFs use their first frame.
+- **Four-colour gradient fills.** Palette slots 1-4 act as stops for a left-to-right gradient
+  across the custom key layout.
+- **GitHub update checks and OTA updates.** The app checks the latest release at launch and from
+  Settings, downloads the Windows executable with progress, verifies its SHA-256 digest, then
+  replaces the running app and relaunches it.
+- **`--check-updates`.** A one-shot release lookup for diagnosing updater connectivity without
+  opening the UI.
+
+### Bug fixes and cleanup
+
+- Firmware effects with fixed colours now hide the palette controls they ignored.
+- Picture uploads map the image to the physical LK67 LED slots, including the knob, and use the
+  same still-image path as the board's flash-backed per-key layout.
+- Removed animated GIF playback and keyframe animation tooling; the keyboard stores one still
+  image, so those controls could not affect the hardware.
+- Removed the Music response card and Smoothing control, which did not change the output.
+- Removed the obsolete Driver protocol controls, HID discovery list and packet log.
+
 ## 0.2.0 - 2026-11-27
 
 ### New features
